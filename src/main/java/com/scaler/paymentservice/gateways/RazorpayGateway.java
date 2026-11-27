@@ -3,6 +3,7 @@ package com.scaler.paymentservice.gateways;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.scaler.paymentservice.models.Payment;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 
+@Component
 public class RazorpayGateway {
 
     // The two things we need from Razorpay's long answer: its id for the link, and the address the customer opens.
