@@ -1,4 +1,4 @@
-package com.scaler.paymentservice.controller;
+package com.scaler.paymentservice.controllers;
 
 import com.scaler.paymentservice.dtos.CreatePaymentRequest;
 import com.scaler.paymentservice.dtos.PaymentDto;
