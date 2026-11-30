@@ -1,4 +1,4 @@
-package com.scaler.paymentservice.dto;
+package com.scaler.paymentservice.dtos;
 
 import com.scaler.paymentservice.models.Payment;
 

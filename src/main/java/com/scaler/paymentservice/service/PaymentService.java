@@ -1,6 +1,6 @@
 package com.scaler.paymentservice.service;
 
-import com.scaler.paymentservice.dto.CreatePaymentRequest;
+import com.scaler.paymentservice.dtos.CreatePaymentRequest;
 import com.scaler.paymentservice.gateways.GatewayException;
 import com.scaler.paymentservice.gateways.RazorpayGateway;
 import com.scaler.paymentservice.models.Payment;
