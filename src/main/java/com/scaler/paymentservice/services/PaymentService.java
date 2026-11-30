@@ -1,4 +1,4 @@
-package com.scaler.paymentservice.service;
+package com.scaler.paymentservice.services;
 
 import com.scaler.paymentservice.dtos.CreatePaymentRequest;
 import com.scaler.paymentservice.gateways.GatewayException;

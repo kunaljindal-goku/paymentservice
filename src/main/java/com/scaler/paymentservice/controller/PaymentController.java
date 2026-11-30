@@ -2,7 +2,7 @@ package com.scaler.paymentservice.controller;
 
 import com.scaler.paymentservice.dtos.CreatePaymentRequest;
 import com.scaler.paymentservice.dtos.PaymentDto;
-import com.scaler.paymentservice.service.PaymentService;
+import com.scaler.paymentservice.services.PaymentService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
