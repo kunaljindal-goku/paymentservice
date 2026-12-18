@@ -47,6 +47,8 @@ public class Payment {
     private String gatewayReference;
     // The gateway's id of the payment itself (pay_... or pi_...). We learn it when the payment is paid. A refund needs it.
     private String gatewayPaymentId;
+    // How much is already given back, or on its way back. Never more than the amount.
+    private long refundedAmount;
     private String paymentUrl;
     private String failureReason;
 

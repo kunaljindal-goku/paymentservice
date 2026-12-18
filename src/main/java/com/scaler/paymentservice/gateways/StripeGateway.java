@@ -2,6 +2,7 @@ package com.scaler.paymentservice.gateways;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.scaler.paymentservice.models.Payment;
+import com.scaler.paymentservice.models.RefundStatus;
 import com.scaler.paymentservice.webhook.StripeWebhookVerifier;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +29,9 @@ public class StripeGateway implements PaymentGateway {
                            @JsonProperty("payment_status") String paymentStatus,
                            @JsonProperty("amount_total") Long amountTotal, String currency,
                            @JsonProperty("payment_intent") String paymentIntent) {
+    }
+
+    private record StripeRefund(String id, String status) {
     }
 
     // The events that tell us a session changed. Stripe sends many more types: we answer 200 and ignore them.
@@ -144,4 +148,21 @@ public class StripeGateway implements PaymentGateway {
         }
     }
 
+    // Stripe wants the payment intent (pi_...) of the payment, and the amount in the smallest unit.
+    // The Idempotency-Key is our own id of the refund: the same refund can never be made twice.
+    @Override
+    public GatewayRefund refund(Payment payment, long amount, String refundKey) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("payment_intent", payment.getGatewayPaymentId());
+        form.add("amount", String.valueOf(amount));
+        StripeRefund refund = call(() -> restClient.post().uri("/v1/refunds")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header("Idempotency-Key", refundKey)
+                .body(form).retrieve().body(StripeRefund.class));
+        return new GatewayRefund(refund.id(), switch (refund.status()) {
+            case "succeeded" -> RefundStatus.PROCESSED;
+            case "failed", "canceled" -> RefundStatus.FAILED;
+            default -> RefundStatus.PENDING;
+        });
+    }
 }

@@ -3,6 +3,7 @@ package com.scaler.paymentservice.gateways;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.scaler.paymentservice.dtos.WebhookPayload;
 import com.scaler.paymentservice.models.Payment;
+import com.scaler.paymentservice.models.RefundStatus;
 import com.scaler.paymentservice.webhook.RazorpayWebhookVerifier;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,6 +32,10 @@ public class RazorpayGateway implements PaymentGateway {
     }
 
     private record LinkPayment(@JsonProperty("payment_id") String paymentId, String status) {
+    }
+
+    // The refund that Razorpay made: its id (rfnd_...) and its status: pending, processed or failed.
+    private record RazorpayRefund(String id, String status) {
     }
 
     private final RestClient restClient;
@@ -135,4 +140,15 @@ public class RazorpayGateway implements PaymentGateway {
         return payload.linkId() == null ? null : new GatewayEvent(eventId, payload.event(), payload.linkId());
     }
 
+    // Gives money back for one payment. The amount is in paise. The receipt is our own id of the refund.
+    @Override
+    public GatewayRefund refund(Payment payment, long amount, String refundKey) {
+        RazorpayRefund refund = call(() -> restClient.post().uri("/v1/payments/{id}/refund", payment.getGatewayPaymentId())
+                .body(Map.of("amount", amount, "receipt", refundKey)).retrieve().body(RazorpayRefund.class));
+        return new GatewayRefund(refund.id(), switch (refund.status()) {
+            case "processed" -> RefundStatus.PROCESSED;
+            case "failed" -> RefundStatus.FAILED;
+            default -> RefundStatus.PENDING;
+        });
+    }
 }

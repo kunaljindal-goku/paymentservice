@@ -2,7 +2,10 @@ package com.scaler.paymentservice.controllers;
 
 import com.scaler.paymentservice.dtos.CreatePaymentRequest;
 import com.scaler.paymentservice.dtos.PaymentDto;
+import com.scaler.paymentservice.dtos.RefundDto;
+import com.scaler.paymentservice.dtos.RefundRequest;
 import com.scaler.paymentservice.services.PaymentService;
+import com.scaler.paymentservice.services.RefundService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -30,9 +33,11 @@ public class PaymentController {
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
 
     private final PaymentService service;
+    private final RefundService refundService;
 
-    public PaymentController(PaymentService service) {
+    public PaymentController(PaymentService service, RefundService refundService) {
         this.service = service;
+        this.refundService = refundService;
     }
 
     // 201 for a new payment, 200 when the same Idempotency-Key came again.
@@ -54,6 +59,21 @@ public class PaymentController {
     @PostMapping("/{id}/sync")
     public PaymentDto sync(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return PaymentDto.from(service.sync(service.get(jwt.getSubject(), id)));
+    }
+
+    // 201 for a new refund, 200 when the same Idempotency-Key came again.
+    @PostMapping("/{id}/refunds")
+    public ResponseEntity<RefundDto> refund(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                            @RequestHeader("Idempotency-Key") @Size(min = 1, max = 100) String key,
+                                            @Valid @RequestBody RefundRequest request) {
+        RefundService.Result result = refundService.refund(jwt.getSubject(), id, key, request);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(RefundDto.from(result.refund()));
+    }
+
+    @GetMapping("/{id}/refunds")
+    public List<RefundDto> refunds(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return refundService.list(jwt.getSubject(), id).stream().map(RefundDto::from).toList();
     }
 
     // The customer's browser comes back here after paying. Anyone can type this address, so it never changes a status.
