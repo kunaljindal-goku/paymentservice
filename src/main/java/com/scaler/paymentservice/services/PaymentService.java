@@ -1,6 +1,7 @@
 package com.scaler.paymentservice.services;
 
 import com.scaler.paymentservice.dtos.CreatePaymentRequest;
+import com.scaler.paymentservice.gateways.GatewayEvent;
 import com.scaler.paymentservice.gateways.GatewayException;
 import com.scaler.paymentservice.gateways.GatewayLink;
 import com.scaler.paymentservice.gateways.GatewayRegistry;
@@ -9,6 +10,7 @@ import com.scaler.paymentservice.gateways.PaymentGateway;
 import com.scaler.paymentservice.models.Payment;
 import com.scaler.paymentservice.models.PaymentStatus;
 import com.scaler.paymentservice.repositories.PaymentRepo;
+import com.scaler.paymentservice.webhook.WebhookEventStore;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -28,12 +30,17 @@ public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
+    // What a webhook call did: DONE (our payment moved), SEEN_BEFORE (same event id again), IGNORED (no news for us).
+    public enum EventOutcome { DONE, SEEN_BEFORE, IGNORED }
+
     private final PaymentRepo repo;
     private final GatewayRegistry gateways;
+    private final WebhookEventStore events;
 
-    public PaymentService(PaymentRepo repo, GatewayRegistry gateways) {
+    public PaymentService(PaymentRepo repo, GatewayRegistry gateways, WebhookEventStore events) {
         this.repo = repo;
         this.gateways = gateways;
+        this.events = events;
     }
 
     public Payment get(String userId, UUID id) {
@@ -136,4 +143,29 @@ public class PaymentService {
         return true;
     }
 
+    // Asks the gateway about the payment of an event. DONE when our payment moved, IGNORED when there was no news.
+    private EventOutcome syncAfter(GatewayEvent event, Payment payment) {
+        PaymentStatus before = payment.getStatus();
+        if (before == PaymentStatus.EXPIRED || before == PaymentStatus.CANCELLED) {
+            log.warn("Webhook event {} is about payment {}, which is already {}. If the customer paid late, this needs a refund.",
+                    event.eventId(), payment.getId(), before);
+        }
+        return sync(payment).getStatus() != before ? EventOutcome.DONE : EventOutcome.IGNORED;
+    }
+
+    private EventOutcome unknown(String gateway, GatewayEvent event) {
+        log.warn("Webhook event {} is about {} {}, which we do not know.", event.eventId(), gateway, event.reference());
+        return EventOutcome.IGNORED;
+    }
+
+    public EventOutcome handleEvent(String gateway, GatewayEvent event, String rawBody) {
+        if (events.seen(gateway, event.eventId())) {
+            return EventOutcome.SEEN_BEFORE;
+        }
+        EventOutcome outcome = repo.findByGatewayAndGatewayReference(gateway, event.reference())
+                .map(payment -> syncAfter(event, payment))
+                .orElseGet(() -> unknown(gateway, event));
+        events.remember(gateway, event, rawBody);
+        return outcome;
+    }
 }

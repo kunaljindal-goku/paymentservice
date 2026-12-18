@@ -15,6 +15,9 @@ public interface PaymentRepo extends JpaRepository<Payment, UUID> {
     // Somebody else's payment is "not found", not "forbidden".
     Optional<Payment> findByIdAndUserId(UUID id, String userId);
 
+    // The webhook tells us the gateway's id of the link or the session.
+    Optional<Payment> findByGatewayAndGatewayReference(String gateway, String gatewayReference);
+
     // The payments that wait too long for news. The job asks the gateway about these.
     List<Payment> findByStatusAndCreatedAtBefore(PaymentStatus status, Instant cutoff);
 }

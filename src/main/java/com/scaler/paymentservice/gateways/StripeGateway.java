@@ -2,6 +2,7 @@ package com.scaler.paymentservice.gateways;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.scaler.paymentservice.models.Payment;
+import com.scaler.paymentservice.webhook.StripeWebhookVerifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
@@ -29,20 +30,30 @@ public class StripeGateway implements PaymentGateway {
                            @JsonProperty("payment_intent") String paymentIntent) {
     }
 
+    // The events that tell us a session changed. Stripe sends many more types: we answer 200 and ignore them.
+    private static final Set<String> OUR_EVENTS = Set.of("checkout.session.completed", "checkout.session.expired",
+            "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed");
+
     private final RestClient restClient;
     private final boolean hasKey;
     private final long expiryMinutes;
     private final String callbackUrl;
+    private final StripeWebhookVerifier verifier;
+    private final JsonMapper jsonMapper;
 
     public StripeGateway(RestClient.Builder builder,
                          @Value("${stripe.base-url}") String baseUrl,
                          @Value("${stripe.secret-key}") String secretKey,
                          @Value("${stripe.session-expiry-minutes}") long expiryMinutes,
-                         @Value("${payment.callback-url}") String callbackUrl) {
+                         @Value("${payment.callback-url}") String callbackUrl,
+                         StripeWebhookVerifier verifier,
+                         JsonMapper jsonMapper) {
         this.restClient = builder.baseUrl(baseUrl).defaultHeaders(h -> h.setBasicAuth(secretKey, "")).build();
         this.hasKey = !secretKey.isBlank();
         this.expiryMinutes = expiryMinutes;
         this.callbackUrl = callbackUrl;
+        this.verifier = verifier;
+        this.jsonMapper = jsonMapper;
     }
 
     @Override
@@ -85,9 +96,7 @@ public class StripeGateway implements PaymentGateway {
     // The Idempotency-Key is our payment id. If we send this call twice, Stripe makes one session and answers the same.
     @Override
     public GatewayLink createLink(Payment payment) {
-        Session session = call(() -> restClient
-                .post()
-                .uri("/v1/checkout/sessions")
+        Session session = call(() -> restClient.post().uri("/v1/checkout/sessions")
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .header("Idempotency-Key", payment.getId().toString())
                 .body(form(payment)).retrieve().body(Session.class));
@@ -97,9 +106,7 @@ public class StripeGateway implements PaymentGateway {
     // We ask: what happened to this session?
     @Override
     public GatewayState fetchState(Payment payment) {
-        Session session = call(() -> restClient
-                .get()
-                .uri("/v1/checkout/sessions/{id}", payment.getGatewayReference())
+        Session session = call(() -> restClient.get().uri("/v1/checkout/sessions/{id}", payment.getGatewayReference())
                 .retrieve().body(Session.class));
         GatewayStatus status = statusOf(session);
         long paid = status == GatewayStatus.PAID && session.amountTotal() != null ? session.amountTotal() : 0;
@@ -107,12 +114,34 @@ public class StripeGateway implements PaymentGateway {
                 session.paymentIntent());
     }
 
+    // Stripe's words become our words. "complete" is NOT "paid": a slow payment method completes the session while
+    // the money is still on its way. Only payment_status "paid" means that the money is there.
+    // Stripe has no "cancelled": a customer who goes back leaves the session open until it expires.
     private static GatewayStatus statusOf(Session session) {
         return switch (session.status()) {
             case "complete" -> "paid".equals(session.paymentStatus()) ? GatewayStatus.PAID : GatewayStatus.OPEN;
             case "expired" -> GatewayStatus.EXPIRED;
             default -> GatewayStatus.OPEN;
         };
+    }
+
+    // The signature is checked first. Then we read only the event, and the id of the session that it is about.
+    @Override
+    public GatewayEvent parseEvent(String rawBody, HttpHeaders headers) {
+        if (!verifier.matches(rawBody, headers.getFirst("Stripe-Signature"), Instant.now())) {
+            throw new InvalidWebhookException("Bad signature");
+        }
+        try {
+            tools.jackson.databind.JsonNode event = jsonMapper.readTree(rawBody);
+            String type = event.path("type").asString("");
+            String sessionId = event.path("data").path("object").path("id").asString("");
+            if (!OUR_EVENTS.contains(type) || sessionId.isEmpty()) {
+                return null;
+            }
+            return new GatewayEvent(event.path("id").asString(), type, sessionId);
+        } catch (RuntimeException e) {
+            return null; // signed by Stripe, but not a body that we understand: not for us
+        }
     }
 
 }
